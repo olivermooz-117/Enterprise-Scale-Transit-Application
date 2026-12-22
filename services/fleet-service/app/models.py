@@ -1,0 +1,35 @@
+from datetime import datetime
+from enum import StrEnum
+
+from sqlalchemy import CheckConstraint, DateTime, String, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+
+
+class VehicleStatus(StrEnum):
+    AVAILABLE = "available"
+    IN_SERVICE = "in_service"
+    MAINTENANCE = "maintenance"
+    RETIRED = "retired"
+
+
+class Vehicle(Base):
+    __tablename__ = "vehicles"
+    __table_args__ = (
+        CheckConstraint("capacity > 0", name="ck_vehicle_capacity"),
+        CheckConstraint(
+            "status IN ('available', 'in_service', 'maintenance', 'retired')",
+            name="ck_vehicle_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    registration: Mapped[str] = mapped_column(String(16), unique=True)
+    capacity: Mapped[int]
+    status: Mapped[str] = mapped_column(
+        String(16), default=VehicleStatus.AVAILABLE, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

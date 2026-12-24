@@ -1,27 +1,27 @@
-from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime
 
 from fastapi import Depends, FastAPI, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .db import Base, engine, get_session
-from .models import Vehicle, VehicleStatus
-from .schemas import StatusUpdate, VehicleCreate, VehicleRead
+from .db import get_session
+from .models import MaintenanceTask, Vehicle, VehicleStatus
+from .schemas import (
+    MaintenanceCreate,
+    MaintenanceRead,
+    StatusUpdate,
+    VehicleCreate,
+    VehicleRead,
+)
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    # Replaced by Alembic migrations before the schema first changes.
-    Base.metadata.create_all(engine)
-    yield
-
-
-app = FastAPI(title="Fleet Service", lifespan=lifespan)
+app = FastAPI(title="Fleet Service")
 
 
 @app.get("/health")
-def health():
+def health(session: Session = Depends(get_session)):
+    session.execute(text("SELECT 1"))
     return {"status": "ok"}
 
 
@@ -64,3 +64,55 @@ def update_status(
     vehicle.status = payload.status
     session.commit()
     return vehicle
+
+
+@app.post(
+    "/vehicles/{vehicle_id}/maintenance",
+    response_model=MaintenanceRead,
+    status_code=201,
+)
+def schedule_maintenance(
+    vehicle_id: int,
+    payload: MaintenanceCreate,
+    session: Session = Depends(get_session),
+):
+    vehicle = session.get(Vehicle, vehicle_id)
+    if vehicle is None:
+        raise HTTPException(404, "Vehicle not found")
+    if vehicle.status == VehicleStatus.RETIRED:
+        raise HTTPException(409, "Cannot schedule work on a retired vehicle")
+    task = MaintenanceTask(vehicle_id=vehicle_id, **payload.model_dump())
+    session.add(task)
+    session.commit()
+    return task
+
+
+@app.get("/maintenance", response_model=list[MaintenanceRead])
+def open_maintenance(
+    due_before: date | None = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+):
+    query = (
+        select(MaintenanceTask)
+        .where(MaintenanceTask.completed_at.is_(None))
+        .order_by(MaintenanceTask.due_on, MaintenanceTask.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    if due_before:
+        query = query.where(MaintenanceTask.due_on <= due_before)
+    return session.scalars(query).all()
+
+
+@app.post("/maintenance/{task_id}/complete", response_model=MaintenanceRead)
+def complete_maintenance(task_id: int, session: Session = Depends(get_session)):
+    task = session.get(MaintenanceTask, task_id, with_for_update=True)
+    if task is None:
+        raise HTTPException(404, "Task not found")
+    if task.completed_at:
+        raise HTTPException(409, "Task already completed")
+    task.completed_at = datetime.now(UTC)
+    session.commit()
+    return task

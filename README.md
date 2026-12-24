@@ -9,7 +9,8 @@ passenger information and incident monitoring.
 | Component | State |
 |---|---|
 | Fleet service (register, list, update status) | Working |
-| Maintenance schedules, migrations, JWT/RBAC | Planned |
+| Maintenance schedules and migrations | Working |
+| JWT/RBAC | Planned |
 | Route and scheduling services | Planned |
 | Kafka, GPS simulator, tracking service | Planned |
 | Passenger and incident services, dashboard | Planned |

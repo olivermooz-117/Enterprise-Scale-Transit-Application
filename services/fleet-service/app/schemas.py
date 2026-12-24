@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -6,7 +6,9 @@ from .models import VehicleStatus
 
 
 class VehicleCreate(BaseModel):
-    registration: str = Field(min_length=3, max_length=16)
+    registration: str = Field(
+        min_length=3, max_length=16, pattern=r"^[A-Z0-9]+$"
+    )
     capacity: int = Field(gt=0, le=300)
 
     @field_validator("registration", mode="before")
@@ -30,3 +32,16 @@ class VehicleRead(BaseModel):
     capacity: int
     status: VehicleStatus
     created_at: datetime
+
+
+class MaintenanceCreate(BaseModel):
+    description: str = Field(min_length=3, max_length=200)
+    due_on: date
+
+
+class MaintenanceRead(MaintenanceCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    vehicle_id: int
+    completed_at: datetime | None

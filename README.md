@@ -10,18 +10,31 @@ passenger information and incident monitoring.
 |---|---|
 | Fleet service (register, list, update status) | Working |
 | Maintenance schedules and migrations | Working |
-| JWT/RBAC | Planned |
+| JWT login and role-based access | Working |
 | Route and scheduling services | Planned |
 | Kafka, GPS simulator, tracking service | Planned |
 | Passenger and incident services, dashboard | Planned |
 | Prometheus/Grafana, load tests, Kubernetes | Planned |
 
-The fleet API has no authentication yet. Do not expose it publicly.
+## Access
+
+| Role | Fleet API |
+|---|---|
+| admin | Everything, including registering vehicles |
+| operator | View vehicles, change status, manage maintenance |
+| passenger | No access |
+
+Create the first admin once the stack is running, then use **Authorize** in
+the API docs:
+
+```bash
+docker compose exec fleet-service python -m app.create_user admin admin
+```
 
 ## Run
 
 ```bash
-cp .env.example .env
+cp .env.example .env   # then set JWT_SECRET
 make up
 ```
 

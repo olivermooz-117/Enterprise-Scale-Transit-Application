@@ -14,6 +14,26 @@ class VehicleStatus(StrEnum):
     RETIRED = "retired"
 
 
+class Role(StrEnum):
+    ADMIN = "admin"
+    OPERATOR = "operator"
+    PASSENGER = "passenger"
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('admin', 'operator', 'passenger')", name="ck_user_role"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(16))
+
+
 class Vehicle(Base):
     __tablename__ = "vehicles"
     __table_args__ = (

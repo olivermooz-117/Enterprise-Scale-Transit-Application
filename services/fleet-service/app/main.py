@@ -1,12 +1,13 @@
 from datetime import UTC, date, datetime
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .db import get_session
-from .models import MaintenanceTask, Vehicle, VehicleStatus
+from .models import MaintenanceTask, User, Vehicle, VehicleStatus
 from .schemas import (
     MaintenanceCreate,
     MaintenanceRead,
@@ -14,9 +15,15 @@ from .schemas import (
     VehicleCreate,
     VehicleRead,
 )
+from .security import create_token, hash_password, require, verify_password
 
 
 app = FastAPI(title="Fleet Service")
+
+admin = [Depends(require("admin"))]
+staff = [Depends(require("admin", "operator"))]
+# Checked for unknown usernames so both failures take similar time.
+DUMMY_HASH = hash_password("unused")
 
 
 @app.get("/health")
@@ -25,7 +32,24 @@ def health(session: Session = Depends(get_session)):
     return {"status": "ok"}
 
 
-@app.post("/vehicles", response_model=VehicleRead, status_code=201)
+@app.post("/auth/token")
+def login(
+    form: OAuth2PasswordRequestForm = Depends(),
+    session: Session = Depends(get_session),
+):
+    user = session.scalar(select(User).where(User.username == form.username))
+    stored = user.password_hash if user else DUMMY_HASH
+    if not verify_password(form.password, stored) or user is None:
+        raise HTTPException(401, "Wrong username or password")
+    return {
+        "access_token": create_token(user.username, user.role),
+        "token_type": "bearer",
+    }
+
+
+@app.post(
+    "/vehicles", response_model=VehicleRead, status_code=201, dependencies=admin
+)
 def register_vehicle(payload: VehicleCreate, session: Session = Depends(get_session)):
     vehicle = Vehicle(**payload.model_dump())
     session.add(vehicle)
@@ -38,7 +62,7 @@ def register_vehicle(payload: VehicleCreate, session: Session = Depends(get_sess
     return vehicle
 
 
-@app.get("/vehicles", response_model=list[VehicleRead])
+@app.get("/vehicles", response_model=list[VehicleRead], dependencies=staff)
 def list_vehicles(
     status: VehicleStatus | None = None,
     limit: int = Query(50, ge=1, le=200),
@@ -51,7 +75,11 @@ def list_vehicles(
     return session.scalars(query).all()
 
 
-@app.patch("/vehicles/{vehicle_id}/status", response_model=VehicleRead)
+@app.patch(
+    "/vehicles/{vehicle_id}/status",
+    response_model=VehicleRead,
+    dependencies=staff,
+)
 def update_status(
     vehicle_id: int, payload: StatusUpdate, session: Session = Depends(get_session)
 ):
@@ -70,6 +98,7 @@ def update_status(
     "/vehicles/{vehicle_id}/maintenance",
     response_model=MaintenanceRead,
     status_code=201,
+    dependencies=staff,
 )
 def schedule_maintenance(
     vehicle_id: int,
@@ -87,7 +116,9 @@ def schedule_maintenance(
     return task
 
 
-@app.get("/maintenance", response_model=list[MaintenanceRead])
+@app.get(
+    "/maintenance", response_model=list[MaintenanceRead], dependencies=staff
+)
 def open_maintenance(
     due_before: date | None = None,
     limit: int = Query(50, ge=1, le=200),
@@ -106,7 +137,11 @@ def open_maintenance(
     return session.scalars(query).all()
 
 
-@app.post("/maintenance/{task_id}/complete", response_model=MaintenanceRead)
+@app.post(
+    "/maintenance/{task_id}/complete",
+    response_model=MaintenanceRead,
+    dependencies=staff,
+)
 def complete_maintenance(task_id: int, session: Session = Depends(get_session)):
     task = session.get(MaintenanceTask, task_id, with_for_update=True)
     if task is None:

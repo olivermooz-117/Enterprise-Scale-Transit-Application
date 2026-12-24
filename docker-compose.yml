@@ -23,5 +23,19 @@ services:
       postgres:
         condition: service_healthy
 
+  route-service:
+    build: ./services/route-service
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      FLEET_URL: http://fleet-service:8000
+    ports:
+      - "127.0.0.1:8002:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      fleet-service:
+        condition: service_started
+
 volumes:
   pgdata:

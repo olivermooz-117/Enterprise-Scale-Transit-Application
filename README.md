@@ -11,7 +11,7 @@ passenger information and incident monitoring.
 | Fleet service (register, list, update status) | Working |
 | Maintenance schedules and migrations | Working |
 | JWT login and role-based access | Working |
-| Route and scheduling services | Planned |
+| Routes, stops, trips and conflict detection | Working |
 | Kafka, GPS simulator, tracking service | Planned |
 | Passenger and incident services, dashboard | Planned |
 | Prometheus/Grafana, load tests, Kubernetes | Planned |
@@ -38,7 +38,9 @@ cp .env.example .env   # then set JWT_SECRET
 make up
 ```
 
-API docs: http://localhost:8001/docs
+API docs: fleet http://localhost:8001/docs, routes http://localhost:8002/docs
+
+The route service accepts tokens issued by the fleet service.
 
 ## Test
 

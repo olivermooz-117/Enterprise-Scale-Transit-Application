@@ -1,0 +1,126 @@
+from datetime import UTC, timedelta
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .db import get_session
+from .fleet import vehicle_lookup
+from .models import Route, RouteStop, Stop, Trip
+from .schemas import (
+    RouteCreate,
+    RouteRead,
+    StopCreate,
+    StopRead,
+    TripCreate,
+    TripRead,
+)
+from .security import require
+
+app = FastAPI(title="Route Service")
+
+admin = [Depends(require("admin"))]
+staff = [Depends(require("admin", "operator"))]
+anyone = [Depends(require("admin", "operator", "passenger"))]
+
+
+@app.get("/health")
+def health(session: Session = Depends(get_session)):
+    session.execute(text("SELECT 1"))
+    return {"status": "ok"}
+
+
+@app.post("/stops", response_model=StopRead, status_code=201, dependencies=admin)
+def create_stop(payload: StopCreate, session: Session = Depends(get_session)):
+    stop = Stop(**payload.model_dump())
+    session.add(stop)
+    session.commit()
+    return stop
+
+
+@app.post("/routes", response_model=RouteRead, status_code=201, dependencies=admin)
+def create_route(payload: RouteCreate, session: Session = Depends(get_session)):
+    for item in payload.stops:
+        if session.get(Stop, item.stop_id) is None:
+            raise HTTPException(422, f"Unknown stop {item.stop_id}")
+    route = Route(
+        code=payload.code,
+        name=payload.name,
+        stops=[
+            RouteStop(position=position, **item.model_dump())
+            for position, item in enumerate(payload.stops)
+        ],
+    )
+    session.add(route)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(409, "Route code already exists")
+    return route
+
+
+@app.get("/routes/{route_id}", response_model=RouteRead, dependencies=anyone)
+def read_route(route_id: int, session: Session = Depends(get_session)):
+    route = session.get(Route, route_id)
+    if route is None:
+        raise HTTPException(404, "Route not found")
+    return route
+
+
+@app.post("/trips", response_model=TripRead, status_code=201, dependencies=staff)
+def schedule_trip(
+    payload: TripCreate,
+    session: Session = Depends(get_session),
+    lookup=Depends(vehicle_lookup),
+):
+    route = session.get(Route, payload.route_id)
+    if route is None:
+        raise HTTPException(404, "Route not found")
+    vehicle = lookup(payload.vehicle_id)
+    if vehicle is None:
+        raise HTTPException(404, "Vehicle not found")
+    if vehicle["status"] in ("maintenance", "retired"):
+        raise HTTPException(409, f"Vehicle is {vehicle['status']}")
+
+    starts_at = payload.starts_at.astimezone(UTC)
+    ends_at = starts_at + timedelta(minutes=route.stops[-1].offset_minutes)
+    clash = session.scalar(
+        select(Trip.id)
+        .where(
+            Trip.vehicle_id == payload.vehicle_id,
+            Trip.starts_at < ends_at,
+            Trip.ends_at > starts_at,
+        )
+        .limit(1)
+    )
+    if clash:
+        raise HTTPException(409, f"Vehicle already booked on trip {clash}")
+    trip = Trip(
+        route_id=route.id,
+        vehicle_id=payload.vehicle_id,
+        starts_at=starts_at,
+        ends_at=ends_at,
+    )
+    session.add(trip)
+    try:
+        session.commit()
+    except IntegrityError:
+        # A concurrent request booked the vehicle after the check above.
+        session.rollback()
+        raise HTTPException(409, "Vehicle already booked for that time")
+    return trip
+
+
+@app.get("/trips", response_model=list[TripRead], dependencies=anyone)
+def list_trips(
+    route_id: int | None = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+):
+    query = select(Trip).order_by(Trip.starts_at, Trip.id)
+    if route_id is not None:
+        query = query.where(Trip.route_id == route_id)
+    return session.scalars(query.limit(limit).offset(offset)).all()

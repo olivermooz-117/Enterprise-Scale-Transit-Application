@@ -75,6 +75,16 @@ def list_vehicles(
     return session.scalars(query).all()
 
 
+@app.get(
+    "/vehicles/{vehicle_id}", response_model=VehicleRead, dependencies=staff
+)
+def read_vehicle(vehicle_id: int, session: Session = Depends(get_session)):
+    vehicle = session.get(Vehicle, vehicle_id)
+    if vehicle is None:
+        raise HTTPException(404, "Vehicle not found")
+    return vehicle
+
+
 @app.patch(
     "/vehicles/{vehicle_id}/status",
     response_model=VehicleRead,

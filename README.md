@@ -74,6 +74,16 @@ docker compose --profile simulator run --rm gps-simulator
 
 To run one pass only, set `SIMULATOR_ONCE=true` in `.env`.
 
+## Security behaviour
+
+- Passengers see only their own incident reports; staff see all of them.
+- Unknown route or vehicle IDs are rejected. If the service that owns them is
+  down, the report is still accepted.
+- Ten failed logins for a username within five minutes block further attempts.
+  The counter is per process, and it lets an attacker lock a known username
+  for that window.
+- The gateway does not proxy `/metrics`.
+
 ## Tests
 
 ```bash

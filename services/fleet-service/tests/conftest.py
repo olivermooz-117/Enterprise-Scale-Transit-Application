@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app import ratelimit
 from app.db import Base, engine
 from app.migrate import upgrade
 from app.security import create_token
@@ -20,6 +21,7 @@ from app.main import app
 
 @pytest.fixture
 def client():
+    ratelimit.reset()
     Base.metadata.drop_all(engine)
     with engine.begin() as connection:
         connection.execute(text("DROP TABLE IF EXISTS fleet_alembic_version"))

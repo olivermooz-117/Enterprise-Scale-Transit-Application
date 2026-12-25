@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from .db import Base, SessionLocal, engine
 from .events import publish_incident
 from .models import Incident
+from .references import reference_checker
 from .schemas import ArrivalRead, IncidentCreate, IncidentRead
 from .security import require
 
@@ -104,7 +105,11 @@ def arrivals(route_id: int, stop_id: int, auth=Depends(require("admin", "operato
 def report_incident(
     payload: IncidentCreate,
     auth=Depends(require("admin", "operator", "passenger")),
+    check=Depends(reference_checker),
 ):
+    unknown = check(payload.route_id, payload.vehicle_id, auth["_token"])
+    if unknown:
+        raise HTTPException(422, f"Unknown {unknown}")
     data = payload.model_dump()
     reporter = auth["sub"]
     with SessionLocal() as session:
@@ -117,14 +122,17 @@ def report_incident(
     return result
 
 
-@app.get("/incidents", response_model=list[IncidentRead], dependencies=viewers)
+@app.get("/incidents", response_model=list[IncidentRead])
 def list_incidents(
     status: str | None = Query(default=None, pattern="^(open|resolved)$"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    auth=Depends(require("admin", "operator", "passenger")),
 ):
     with SessionLocal() as session:
         query = select(Incident).order_by(Incident.created_at.desc(), Incident.id.desc())
+        if auth["role"] == "passenger":
+            query = query.where(Incident.reporter == auth["sub"])
         if status:
             query = query.where(Incident.status == status)
         rows = session.scalars(query.limit(limit).offset(offset)).all()

@@ -38,7 +38,11 @@ async def proxy(service: str, request: Request, path: str = ""):
     upstream = UPSTREAMS.get(service)
     if upstream is None:
         raise HTTPException(404, "Unknown API service")
-    url = f"{upstream.rstrip('/')}/{path}"
+    url = httpx.URL(f"{upstream.rstrip('/')}/{path}")
+    # Checked after httpx has decoded and normalised the path, so that forms
+    # like "x/../metrics" are caught. Prometheus scrapes services directly.
+    if url.path.strip("/").split("/")[-1] == "metrics":
+        raise HTTPException(404, "Not found")
     headers = {
         key: value
         for key, value in request.headers.items()

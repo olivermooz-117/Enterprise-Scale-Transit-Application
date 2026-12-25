@@ -6,6 +6,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from . import ratelimit
 from .db import get_session
 from .models import MaintenanceTask, User, Vehicle, VehicleStatus
 from .schemas import (
@@ -24,6 +25,7 @@ instrument(app, "fleet-service")
 
 admin = [Depends(require("admin"))]
 staff = [Depends(require("admin", "operator"))]
+anyone = [Depends(require("admin", "operator", "passenger"))]
 # Checked for unknown usernames so both failures take similar time.
 DUMMY_HASH = hash_password("unused")
 
@@ -39,10 +41,16 @@ def login(
     form: OAuth2PasswordRequestForm = Depends(),
     session: Session = Depends(get_session),
 ):
+    wait = ratelimit.reserve(form.username)
+    if wait:
+        raise HTTPException(
+            429, "Too many failed logins", {"Retry-After": str(wait)}
+        )
     user = session.scalar(select(User).where(User.username == form.username))
     stored = user.password_hash if user else DUMMY_HASH
     if not verify_password(form.password, stored) or user is None:
         raise HTTPException(401, "Wrong username or password")
+    ratelimit.clear(form.username)
     return {
         "access_token": create_token(user.username, user.role),
         "token_type": "bearer",
@@ -85,6 +93,13 @@ def read_vehicle(vehicle_id: int, session: Session = Depends(get_session)):
     if vehicle is None:
         raise HTTPException(404, "Vehicle not found")
     return vehicle
+
+
+@app.get("/vehicles/{vehicle_id}/exists", status_code=204, dependencies=anyone)
+def vehicle_exists(vehicle_id: int, session: Session = Depends(get_session)):
+    # Lets passengers' reports be validated without exposing fleet details.
+    if session.get(Vehicle, vehicle_id) is None:
+        raise HTTPException(404, "Vehicle not found")
 
 
 @app.patch(

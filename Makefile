@@ -16,6 +16,7 @@ test:
 	cd services/gps-simulator && python -m pytest -q
 	cd services/tracking-service && python -m pytest -q
 	cd services/passenger-service && python -m pytest -q
+	cd services/api-gateway && python -m pytest -q
 
 frontend-build:
 	cd frontend && npm install && npm run build

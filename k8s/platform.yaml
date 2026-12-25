@@ -276,6 +276,7 @@ spec:
           image: your-registry/enterprise-transit-passenger:release
           ports: [{ containerPort: 8000 }]
           env:
+            - { name: FLEET_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: FLEET_URL } } }
             - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL } } }
             - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: transit-secrets, key: JWT_SECRET } } }
             - { name: ROUTE_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: ROUTE_URL } } }

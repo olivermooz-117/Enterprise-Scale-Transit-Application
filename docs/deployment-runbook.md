@@ -34,8 +34,8 @@ prepare forward-fix migrations for schema changes.
 ## Important production gaps
 
 The supplied manifests are a single-node reference deployment. Before public
-production use, use managed HA data services, private networking, TLS, external
-secrets, network policies, resource autoscaling, backups, disaster-recovery
-tests, Kafka retention/replication, and a transactional outbox for event
-publication. The simulator and GPS event contract are demonstration tooling,
-not a certified vehicle telemetry integration.
+production use, use managed HA data services (separate Postgres per service),
+private networking, TLS, external secrets, network policies, resource
+autoscaling, backups, disaster-recovery tests, and Kafka retention/replication.
+A transactional outbox is already implemented for trip scheduling and incident
+events (see `docs/transactional-outbox.md`). The simulator and GPS event

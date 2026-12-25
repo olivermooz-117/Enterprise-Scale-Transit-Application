@@ -18,6 +18,7 @@ passenger information and incident monitoring.
 | 8 | API gateway and React/TypeScript dashboard | Added in Patch 08 |
 | 9 | Structured logs, Prometheus, Grafana and OpenTelemetry traces | Added in Patch 09 |
 | 10 | Locust load test and Kubernetes deployment manifests | Added in Patch 10 |
+| 11 | Transactional outbox for trip & incident events | Added in Patch 0008 / 0011 |
 
 ## Local quick start
 
@@ -147,6 +148,7 @@ See:
 - `docs/passenger-and-incidents.md`
 - `docs/gateway-and-dashboard.md`
 - `docs/observability.md`
+- `docs/transactional-outbox.md`
 
 
 ## Account access

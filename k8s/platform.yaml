@@ -1,0 +1,388 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: transit
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: transit-config
+  namespace: transit
+data:
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  REDIS_URL: redis://redis:6379/0
+  FLEET_URL: http://fleet-service:8000
+  ROUTE_URL: http://route-service:8000
+  TRACKING_URL: http://tracking-service:8000
+  PASSENGER_URL: http://passenger-service:8000
+  DEVIATION_THRESHOLD_METRES: "200"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: transit
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: transit
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports: [{ containerPort: 5432 }]
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: transit-secrets, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: transit-secrets, key: POSTGRES_PASSWORD } }
+            - name: POSTGRES_DB
+              valueFrom: { secretKeyRef: { name: transit-secrets, key: POSTGRES_DB } }
+          readinessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"] }
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: postgres-data }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: transit
+spec:
+  selector: { app: postgres }
+  ports: [{ port: 5432, targetPort: 5432 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka
+  namespace: transit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: kafka }
+  template:
+    metadata:
+      labels: { app: kafka }
+    spec:
+      containers:
+        - name: kafka
+          image: apache/kafka:3.9.1
+          ports: [{ containerPort: 9092 }]
+          env:
+            - { name: KAFKA_NODE_ID, value: "1" }
+            - { name: KAFKA_PROCESS_ROLES, value: "broker,controller" }
+            - { name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093" }
+            - { name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://kafka:9092" }
+            - { name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT" }
+            - { name: KAFKA_CONTROLLER_LISTENER_NAMES, value: "CONTROLLER" }
+            - { name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@kafka:9093" }
+            - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1" }
+            - { name: CLUSTER_ID, value: "MkU3OEVBNTcwNTJENDM2Qk" }
+          readinessProbe:
+            tcpSocket: { port: 9092 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: transit
+spec:
+  selector: { app: kafka }
+  ports: [{ port: 9092, targetPort: 9092 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: transit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: redis }
+  template:
+    metadata:
+      labels: { app: redis }
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          args: ["redis-server", "--appendonly", "yes"]
+          ports: [{ containerPort: 6379 }]
+          readinessProbe:
+            exec: { command: ["redis-cli", "ping"] }
+            initialDelaySeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: transit
+spec:
+  selector: { app: redis }
+  ports: [{ port: 6379, targetPort: 6379 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fleet-service
+  namespace: transit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: fleet-service }
+  template:
+    metadata:
+      labels: { app: fleet-service }
+    spec:
+      containers:
+        - name: fleet-service
+          image: your-registry/enterprise-transit-fleet:release
+          ports: [{ containerPort: 8000 }]
+          env:
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL } } }
+            - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: transit-secrets, key: JWT_SECRET } } }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4318/v1/traces" }
+          readinessProbe: { httpGet: { path: /health, port: 8000 }, initialDelaySeconds: 10 }
+          livenessProbe: { httpGet: { path: /health, port: 8000 }, initialDelaySeconds: 20 }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fleet-service
+  namespace: transit
+spec:
+  selector: { app: fleet-service }
+  ports: [{ port: 8000, targetPort: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: route-service
+  namespace: transit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: route-service }
+  template:
+    metadata:
+      labels: { app: route-service }
+    spec:
+      containers:
+        - name: route-service
+          image: your-registry/enterprise-transit-route:release
+          ports: [{ containerPort: 8000 }]
+          env:
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL } } }
+            - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: transit-secrets, key: JWT_SECRET } } }
+            - { name: FLEET_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: FLEET_URL } } }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, valueFrom: { configMapKeyRef: { name: transit-config, key: KAFKA_BOOTSTRAP_SERVERS } } }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4318/v1/traces" }
+          readinessProbe: { httpGet: { path: /health, port: 8000 }, initialDelaySeconds: 10 }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: route-service
+  namespace: transit
+spec:
+  selector: { app: route-service }
+  ports: [{ port: 8000, targetPort: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tracking-service
+  namespace: transit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: tracking-service }
+  template:
+    metadata:
+      labels: { app: tracking-service }
+    spec:
+      containers:
+        - name: tracking-service
+          image: your-registry/enterprise-transit-tracking:release
+          ports: [{ containerPort: 8000 }]
+          env:
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL } } }
+            - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: transit-secrets, key: JWT_SECRET } } }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, valueFrom: { configMapKeyRef: { name: transit-config, key: KAFKA_BOOTSTRAP_SERVERS } } }
+            - { name: REDIS_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: REDIS_URL } } }
+            - { name: DEVIATION_THRESHOLD_METRES, valueFrom: { configMapKeyRef: { name: transit-config, key: DEVIATION_THRESHOLD_METRES } } }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4318/v1/traces" }
+          readinessProbe: { httpGet: { path: /health, port: 8000 }, initialDelaySeconds: 10 }
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: "1", memory: 768Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tracking-service
+  namespace: transit
+spec:
+  selector: { app: tracking-service }
+  ports: [{ port: 8000, targetPort: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: passenger-service
+  namespace: transit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: passenger-service }
+  template:
+    metadata:
+      labels: { app: passenger-service }
+    spec:
+      containers:
+        - name: passenger-service
+          image: your-registry/enterprise-transit-passenger:release
+          ports: [{ containerPort: 8000 }]
+          env:
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL } } }
+            - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: transit-secrets, key: JWT_SECRET } } }
+            - { name: ROUTE_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: ROUTE_URL } } }
+            - { name: TRACKING_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: TRACKING_URL } } }
+            - { name: KAFKA_BOOTSTRAP_SERVERS, valueFrom: { configMapKeyRef: { name: transit-config, key: KAFKA_BOOTSTRAP_SERVERS } } }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4318/v1/traces" }
+          readinessProbe: { httpGet: { path: /health, port: 8000 }, initialDelaySeconds: 10 }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: passenger-service
+  namespace: transit
+spec:
+  selector: { app: passenger-service }
+  ports: [{ port: 8000, targetPort: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: transit
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: api-gateway }
+  template:
+    metadata:
+      labels: { app: api-gateway }
+    spec:
+      containers:
+        - name: api-gateway
+          image: your-registry/enterprise-transit-gateway:release
+          ports: [{ containerPort: 8000 }]
+          env:
+            - { name: FLEET_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: FLEET_URL } } }
+            - { name: ROUTE_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: ROUTE_URL } } }
+            - { name: TRACKING_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: TRACKING_URL } } }
+            - { name: PASSENGER_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: PASSENGER_URL } } }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4318/v1/traces" }
+          readinessProbe: { httpGet: { path: /health, port: 8000 }, initialDelaySeconds: 5 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: transit
+spec:
+  selector: { app: api-gateway }
+  ports: [{ port: 8000, targetPort: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: transit
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: frontend }
+  template:
+    metadata:
+      labels: { app: frontend }
+    spec:
+      containers:
+        - name: frontend
+          image: your-registry/enterprise-transit-frontend:release
+          ports: [{ containerPort: 80 }]
+          readinessProbe: { httpGet: { path: /, port: 80 }, initialDelaySeconds: 5 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: transit
+spec:
+  type: NodePort
+  selector: { app: frontend }
+  ports: [{ port: 80, targetPort: 80, nodePort: 30080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+  namespace: transit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: jaeger }
+  template:
+    metadata:
+      labels: { app: jaeger }
+    spec:
+      containers:
+        - name: jaeger
+          image: jaegertracing/all-in-one:1.62.0
+          env: [{ name: COLLECTOR_OTLP_ENABLED, value: "true" }]
+          ports: [{ containerPort: 4318 }, { containerPort: 16686 }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+  namespace: transit
+spec:
+  selector: { app: jaeger }
+  ports:
+    - { name: otlp-http, port: 4318, targetPort: 4318 }
+    - { name: ui, port: 16686, targetPort: 16686 }

@@ -12,11 +12,46 @@ services:
       interval: 5s
       retries: 10
 
+  kafka:
+    image: apache/kafka:3.9.1
+    hostname: kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    ports:
+      - "127.0.0.1:9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
   fleet-service:
     build: ./services/fleet-service
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
     ports:
       - "127.0.0.1:8001:8000"
     depends_on:
@@ -29,6 +64,8 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       FLEET_URL: http://fleet-service:8000
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
     ports:
       - "127.0.0.1:8002:8000"
     depends_on:
@@ -36,6 +73,133 @@ services:
         condition: service_healthy
       fleet-service:
         condition: service_started
+      kafka:
+        condition: service_healthy
+
+  tracking-service:
+    build: ./services/tracking-service
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_URL: redis://redis:6379/0
+      DEVIATION_THRESHOLD_METRES: ${DEVIATION_THRESHOLD_METRES:-200}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+    ports:
+      - "127.0.0.1:8003:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  passenger-service:
+    build: ./services/passenger-service
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      ROUTE_URL: http://route-service:8000
+      TRACKING_URL: http://tracking-service:8000
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+    ports:
+      - "127.0.0.1:8004:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      route-service:
+        condition: service_started
+      tracking-service:
+        condition: service_started
+
+  api-gateway:
+    build: ./services/api-gateway
+    environment:
+      FLEET_URL: http://fleet-service:8000
+      ROUTE_URL: http://route-service:8000
+      TRACKING_URL: http://tracking-service:8000
+      PASSENGER_URL: http://passenger-service:8000
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+    ports:
+      - "127.0.0.1:8080:8000"
+    depends_on:
+      - fleet-service
+      - route-service
+      - tracking-service
+      - passenger-service
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      - api-gateway
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheusdata:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - fleet-service
+      - route-service
+      - tracking-service
+      - passenger-service
+      - api-gateway
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-change-this-password}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafanadata:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - prometheus
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4318:4318"
+
+  gps-simulator:
+    build: ./services/gps-simulator
+    profiles: ["simulator"]
+    environment:
+      FLEET_URL: http://fleet-service:8000
+      ROUTE_URL: http://route-service:8000
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SIMULATOR_USERNAME: ${SIMULATOR_USERNAME:-gps-simulator}
+      SIMULATOR_PASSWORD: ${SIMULATOR_PASSWORD:-}
+      SIMULATOR_ROUTE_ID: ${SIMULATOR_ROUTE_ID:-1}
+      SIMULATOR_VEHICLE_ID: ${SIMULATOR_VEHICLE_ID:-1}
+      SIMULATOR_TRIP_ID: ${SIMULATOR_TRIP_ID:-1}
+      SIMULATOR_INTERVAL_SECONDS: ${SIMULATOR_INTERVAL_SECONDS:-5}
+      SIMULATOR_STEPS_PER_LEG: ${SIMULATOR_STEPS_PER_LEG:-12}
+      SIMULATOR_ONCE: ${SIMULATOR_ONCE:-false}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      fleet-service:
+        condition: service_started
+      route-service:
+        condition: service_started
 
 volumes:
   pgdata:
+  redisdata:
+  prometheusdata:
+  grafanadata:

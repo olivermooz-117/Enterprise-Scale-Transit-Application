@@ -19,6 +19,8 @@ from .security import create_token, hash_password, require, verify_password
 
 
 app = FastAPI(title="Fleet Service")
+from .observability import instrument
+instrument(app, "fleet-service")
 
 admin = [Depends(require("admin"))]
 staff = [Depends(require("admin", "operator"))]

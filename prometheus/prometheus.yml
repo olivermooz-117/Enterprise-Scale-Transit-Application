@@ -1,0 +1,20 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: fleet-service
+    metrics_path: /metrics
+    static_configs: [{ targets: ["fleet-service:8000"] }]
+  - job_name: route-service
+    metrics_path: /metrics
+    static_configs: [{ targets: ["route-service:8000"] }]
+  - job_name: tracking-service
+    metrics_path: /metrics
+    static_configs: [{ targets: ["tracking-service:8000"] }]
+  - job_name: passenger-service
+    metrics_path: /metrics
+    static_configs: [{ targets: ["passenger-service:8000"] }]
+  - job_name: api-gateway
+    metrics_path: /metrics
+    static_configs: [{ targets: ["api-gateway:8000"] }]

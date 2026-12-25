@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .db import get_session
+from .events import publish_event
 from .fleet import vehicle_lookup
 from .models import Route, RouteStop, Stop, Trip
 from .schemas import (
@@ -19,6 +20,8 @@ from .schemas import (
 from .security import require
 
 app = FastAPI(title="Route Service")
+from .observability import instrument
+instrument(app, "route-service")
 
 admin = [Depends(require("admin"))]
 staff = [Depends(require("admin", "operator"))]
@@ -36,6 +39,14 @@ def create_stop(payload: StopCreate, session: Session = Depends(get_session)):
     stop = Stop(**payload.model_dump())
     session.add(stop)
     session.commit()
+    return stop
+
+
+@app.get("/stops/{stop_id}", response_model=StopRead, dependencies=anyone)
+def read_stop(stop_id: int, session: Session = Depends(get_session)):
+    stop = session.get(Stop, stop_id)
+    if stop is None:
+        raise HTTPException(404, "Stop not found")
     return stop
 
 
@@ -106,10 +117,21 @@ def schedule_trip(
     session.add(trip)
     try:
         session.commit()
+        session.refresh(trip)
     except IntegrityError:
-        # A concurrent request booked the vehicle after the check above.
         session.rollback()
         raise HTTPException(409, "Vehicle already booked for that time")
+
+    publish_event(
+        "trip.scheduled.v1",
+        {
+            "trip_id": trip.id,
+            "route_id": trip.route_id,
+            "vehicle_id": trip.vehicle_id,
+            "starts_at": trip.starts_at.isoformat(),
+            "ends_at": trip.ends_at.isoformat(),
+        },
+    )
     return trip
 
 

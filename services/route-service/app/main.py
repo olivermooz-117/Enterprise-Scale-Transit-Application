@@ -1,3 +1,5 @@
+import threading
+from contextlib import asynccontextmanager
 from datetime import UTC, timedelta
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -7,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_session
 from .events import publish_event
+from .outbox import run_outbox_worker
 from .fleet import vehicle_lookup
 from .models import Route, RouteStop, Stop, Trip
 from .schemas import (
@@ -19,7 +22,24 @@ from .schemas import (
 )
 from .security import require
 
-app = FastAPI(title="Route Service")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    stop = threading.Event()
+    worker = threading.Thread(
+        target=run_outbox_worker,
+        args=(stop,),
+        daemon=True,
+        name="route-outbox-publisher",
+    )
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join(timeout=5)
+
+
+app = FastAPI(title="Route Service", lifespan=lifespan)
 from .observability import instrument
 instrument(app, "route-service")
 
@@ -116,22 +136,25 @@ def schedule_trip(
     )
     session.add(trip)
     try:
+        # Flush to obtain the generated trip ID, then insert the event before
+        # committing either row. A failed trip insert cannot leave an event.
+        session.flush()
+        publish_event(
+            session,
+            "trip.scheduled.v1",
+            {
+                "trip_id": trip.id,
+                "route_id": trip.route_id,
+                "vehicle_id": trip.vehicle_id,
+                "starts_at": trip.starts_at.isoformat(),
+                "ends_at": trip.ends_at.isoformat(),
+            },
+        )
         session.commit()
         session.refresh(trip)
     except IntegrityError:
         session.rollback()
         raise HTTPException(409, "Vehicle already booked for that time")
-
-    publish_event(
-        "trip.scheduled.v1",
-        {
-            "trip_id": trip.id,
-            "route_id": trip.route_id,
-            "vehicle_id": trip.vehicle_id,
-            "starts_at": trip.starts_at.isoformat(),
-            "ends_at": trip.ends_at.isoformat(),
-        },
-    )
     return trip
 
 

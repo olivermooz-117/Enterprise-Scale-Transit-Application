@@ -74,7 +74,7 @@ services:
       fleet-service:
         condition: service_started
       kafka:
-        condition: service_healthy
+        condition: service_started
 
   tracking-service:
     build: ./services/tracking-service
@@ -91,7 +91,7 @@ services:
       postgres:
         condition: service_healthy
       kafka:
-        condition: service_healthy
+        condition: service_started
       redis:
         condition: service_healthy
 

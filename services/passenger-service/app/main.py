@@ -1,5 +1,6 @@
 import math
 import os
+import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from .db import Base, SessionLocal, engine
 from .events import publish_incident
+from .outbox import run_outbox_worker
 from .models import Incident
 from .references import reference_checker
 from .schemas import ArrivalRead, IncidentCreate, IncidentRead
@@ -24,7 +26,19 @@ staff = [Depends(require("admin", "operator"))]
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(engine)
-    yield
+    stop = threading.Event()
+    worker = threading.Thread(
+        target=run_outbox_worker,
+        args=(stop,),
+        daemon=True,
+        name="passenger-outbox-publisher",
+    )
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join(timeout=5)
 
 
 app = FastAPI(title="Passenger and Incident Service", lifespan=lifespan)
@@ -115,10 +129,11 @@ def report_incident(
     with SessionLocal() as session:
         incident = Incident(**data, reporter=reporter, status="open")
         session.add(incident)
-        session.commit()
+        session.flush()
         session.refresh(incident)
         result = IncidentRead.model_validate(incident)
-    publish_incident(result.model_dump(mode="json"))
+        publish_incident(session, result.model_dump(mode="json"))
+        session.commit()
     return result
 
 
@@ -153,6 +168,13 @@ def resolve_incident(incident_id: int):
             raise HTTPException(409, "Incident is already resolved")
         incident.status = "resolved"
         incident.resolved_at = datetime.now(UTC)
+        session.flush()
+        session.refresh(incident)
+        publish_incident(
+            session,
+            IncidentRead.model_validate(incident).model_dump(mode="json"),
+            event_type="incident.resolved.v1",
+        )
         session.commit()
         session.refresh(incident)
         return incident

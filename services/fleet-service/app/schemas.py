@@ -45,3 +45,16 @@ class MaintenanceRead(MaintenanceCreate):
     id: int
     vehicle_id: int
     completed_at: datetime | None
+
+
+class RegisterRequest(BaseModel):
+    """Public self-registration; the server always assigns passenger role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(
+        min_length=3,
+        max_length=50,
+        pattern=r"^[A-Za-z0-9_.-]+$",
+    )
+    password: str = Field(min_length=12, max_length=128)

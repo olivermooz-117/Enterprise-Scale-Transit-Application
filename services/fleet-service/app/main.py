@@ -12,6 +12,7 @@ from .models import MaintenanceTask, User, Vehicle, VehicleStatus
 from .schemas import (
     MaintenanceCreate,
     MaintenanceRead,
+    RegisterRequest,
     StatusUpdate,
     VehicleCreate,
     VehicleRead,
@@ -54,6 +55,33 @@ def login(
     return {
         "access_token": create_token(user.username, user.role),
         "token_type": "bearer",
+    }
+
+
+@app.post("/auth/register", status_code=201)
+def register_passenger(
+    payload: RegisterRequest,
+    session: Session = Depends(get_session),
+):
+    """Create a passenger account. Privileged roles remain admin-provisioned."""
+    username = payload.username.strip()
+    user = User(
+        username=username,
+        role="passenger",
+        password_hash=hash_password(payload.password),
+    )
+    session.add(user)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(409, "Username is already taken")
+
+    return {
+        "access_token": create_token(user.username, user.role),
+        "token_type": "bearer",
+        "username": user.username,
+        "role": user.role,
     }
 
 

@@ -147,3 +147,13 @@ See:
 - `docs/passenger-and-incidents.md`
 - `docs/gateway-and-dashboard.md`
 - `docs/observability.md`
+
+
+## Account access
+
+The homepage supports login and public passenger self-registration. New public
+registrations are always assigned the `passenger` role; clients cannot choose
+admin or operator privileges. Create privileged accounts through the fleet
+service administration command shown in the quick-start section. Add distributed
+per-IP signup throttling, abuse monitoring and any required identity checks
+before exposing public registration to the open internet.

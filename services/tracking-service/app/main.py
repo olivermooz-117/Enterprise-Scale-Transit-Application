@@ -1,10 +1,11 @@
 import json
 import threading
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from redis import Redis
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from .consumer import consume_forever
 from .db import Base, SessionLocal, engine
@@ -15,6 +16,9 @@ from .security import require
 import os
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
+POSITION_MAX_AGE = timedelta(
+    seconds=int(os.getenv("POSITION_MAX_AGE_SECONDS", "300"))
+)
 stop_consumer = threading.Event()
 consumer_thread: threading.Thread | None = None
 viewer = [Depends(require("admin", "operator", "passenger"))]
@@ -54,17 +58,32 @@ def list_positions(
     route_id: int | None = None,
     limit: int = Query(100, ge=1, le=500),
 ):
+    # Rank inside the database so one busy vehicle cannot push others out of
+    # the result, and ignore vehicles that have stopped reporting.
+    ranked = (
+        select(
+            Position.event_id,
+            func.row_number()
+            .over(
+                partition_by=Position.vehicle_id,
+                order_by=(Position.occurred_at.desc(), Position.sequence.desc()),
+            )
+            .label("rank"),
+        )
+        .where(Position.occurred_at >= datetime.now(UTC) - POSITION_MAX_AGE)
+        .subquery()
+    )
+    query = (
+        select(Position)
+        .join(ranked, ranked.c.event_id == Position.event_id)
+        .where(ranked.c.rank == 1)
+        .order_by(Position.occurred_at.desc())
+        .limit(limit)
+    )
+    if route_id is not None:
+        query = query.where(Position.route_id == route_id)
     with SessionLocal() as session:
-        query = select(Position).order_by(Position.occurred_at.desc()).limit(limit)
-        if route_id is not None:
-            query = query.where(Position.route_id == route_id)
-        rows = session.scalars(query).all()
-        # Return one latest row per vehicle. The query is newest-first, so the
-        # first row seen for each vehicle is its current position.
-        latest = {}
-        for row in rows:
-            latest.setdefault(row.vehicle_id, row)
-        return list(latest.values())
+        return session.scalars(query).all()
 
 
 @app.get(

@@ -160,7 +160,15 @@ def consume_forever(stop: threading.Event) -> None:
                 for message in consumer:
                     if stop.is_set():
                         break
-                    event = json.loads(message.value.decode("utf-8"))
+                    try:
+                        event = json.loads(message.value.decode("utf-8"))
+                        PositionEvent.model_validate(event)
+                    except ValueError as exc:
+                        # Retrying cannot fix a malformed event, and leaving it
+                        # uncommitted would block every message behind it.
+                        _publish_dlq(producer, message.value, exc)
+                        consumer.commit()
+                        continue
                     last_error = None
                     for attempt in range(5):
                         try:

@@ -1,4 +1,4 @@
-"""Failed-login throttle, held in memory and therefore per process."""
+"""Login and sign-up throttles, held in memory and therefore per process."""
 
 import threading
 import time
@@ -6,11 +6,11 @@ import time
 LIMIT = 10
 WINDOW_SECONDS = 300
 
-_attempts: dict[str, list[float]] = {}
+_attempts: dict[object, list[float]] = {}
 _lock = threading.Lock()
 
 
-def reserve(username: str) -> int:
+def reserve(key: object, limit: int = LIMIT, window: int = WINDOW_SECONDS) -> int:
     """Count an attempt. Returns 0 if allowed, else seconds until retry."""
     now = time.monotonic()
     with _lock:
@@ -18,11 +18,11 @@ def reserve(username: str) -> int:
             for name, times in list(_attempts.items()):
                 if now - times[-1] >= WINDOW_SECONDS:
                     del _attempts[name]
-        recent = [t for t in _attempts.get(username, []) if now - t < WINDOW_SECONDS]
-        if len(recent) >= LIMIT:
-            _attempts[username] = recent
-            return int(WINDOW_SECONDS - (now - recent[0])) + 1
-        _attempts[username] = recent + [now]
+        recent = [t for t in _attempts.get(key, []) if now - t < window]
+        if len(recent) >= limit:
+            _attempts[key] = recent
+            return int(window - (now - recent[0])) + 1
+        _attempts[key] = recent + [now]
         return 0
 
 

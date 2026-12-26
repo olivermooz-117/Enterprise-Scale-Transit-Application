@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -58,6 +58,23 @@ def login(
     }
 
 
+# Names used by operations accounts, so the public cannot claim them first.
+RESERVED_USERNAMES = {
+    "admin",
+    "administrator",
+    "operator",
+    "root",
+    "support",
+    "system",
+    "transit-admin",
+    "gps-simulator",
+    "loadtest-operator",
+}
+SIGNUPS_PER_MINUTE = 20
+# A tuple can never collide with a username used as a login throttle key.
+SIGNUP_KEY = ("signup",)
+
+
 @app.post("/auth/register", status_code=201)
 def register_passenger(
     payload: RegisterRequest,
@@ -65,6 +82,17 @@ def register_passenger(
 ):
     """Create a passenger account. Privileged roles remain admin-provisioned."""
     username = payload.username.strip()
+    # Shared by all callers: the gateway does not pass client addresses on.
+    wait = ratelimit.reserve(SIGNUP_KEY, SIGNUPS_PER_MINUTE, 60)
+    if wait:
+        raise HTTPException(
+            429, "Too many sign-ups, try again soon", {"Retry-After": str(wait)}
+        )
+    taken = username.lower() in RESERVED_USERNAMES or session.scalar(
+        select(User.id).where(func.lower(User.username) == username.lower())
+    )
+    if taken:
+        raise HTTPException(409, "Username is already taken")
     user = User(
         username=username,
         role="passenger",

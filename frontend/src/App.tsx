@@ -26,6 +26,16 @@ async function request<T>(path: string, token: string, init: RequestInit = {}): 
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
+// Only decides what to show. The API enforces permissions.
+function canResolve(token: string): boolean {
+  try {
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return ["admin", "operator"].includes(JSON.parse(atob(part)).role);
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [token, setToken] = useState(localStorage.getItem(tokenKey) || "");
   const [authMode, setAuthMode] = useState<AuthMode>("login");
@@ -61,7 +71,7 @@ export default function App() {
     setError("");
     try {
       const [tripRows, positionRows, incidentRows] = await Promise.all([
-        request<Trip[]>("/routes/trips", token),
+        request<Trip[]>("/routes/trips?upcoming=true", token),
         request<Position[]>("/tracking/positions", token),
         request<Incident[]>("/passenger/incidents", token),
       ]);
@@ -261,7 +271,7 @@ export default function App() {
                 <button className="auth-submit" type="submit" disabled={loading}>{loading ? "Please wait…" : authMode === "login" ? "Sign in to TransitOS" : "Create passenger account"}<span>↗</span></button>
               </form>
               <p className="auth-switch">{authMode === "login" ? "New to the network?" : "Already have an account?"} <button onClick={() => { setAuthMode(authMode === "login" ? "signup" : "login"); setError(""); }}>{authMode === "login" ? "Create an account" : "Log in"}</button></p>
-              <div className="auth-security"><span>⌑</span> Your account is protected with encrypted password storage.</div>
+              <div className="auth-security"><span>⌑</span> Passwords are stored as salted hashes, never as plain text.</div>
             </div>
           </section>
 
@@ -291,7 +301,7 @@ export default function App() {
       {error && <div className="error-banner">{error}</div>}
       <section className="metrics">
         <article><span>Fleet vehicles</span><strong>{vehicles.length || "—"}</strong><small>Visible to staff roles</small></article>
-        <article><span>Scheduled trips</span><strong>{trips.length}</strong><small>From route service</small></article>
+        <article><span>Upcoming trips</span><strong>{trips.length}</strong><small>From route service</small></article>
         <article><span>Tracked vehicles</span><strong>{positions.length}</strong><small>Latest received positions</small></article>
         <article><span>Open incidents</span><strong>{incidents.filter(i => i.status === "open").length}</strong><small>Passenger and operator reports</small></article>
       </section>
@@ -317,7 +327,7 @@ export default function App() {
         </article>
       </section>
       <section className="panel"><div className="panel-heading"><div><div className="section-kicker">SERVICE QUALITY</div><h2>Incident register</h2></div><span className="muted">{incidents.length} reports</span></div>
-        <div className="incident-list">{incidents.map(item => <article className="incident-row" key={item.id}><div><span className={`status ${item.status}`}>{item.status}</span><strong>{item.kind}</strong><p>{item.description}</p><small>Report #{item.id} · {new Date(item.created_at).toLocaleString()}</small></div>{item.status === "open" && <button className="dashboard-button" onClick={() => void resolveIncident(item.id)}>Resolve</button>}</article>)}
+        <div className="incident-list">{incidents.map(item => <article className="incident-row" key={item.id}><div><span className={`status ${item.status}`}>{item.status}</span><strong>{item.kind}</strong><p>{item.description}</p><small>Report #{item.id} · {new Date(item.created_at).toLocaleString()}</small></div>{item.status === "open" && canResolve(token) && <button className="dashboard-button" onClick={() => void resolveIncident(item.id)}>Resolve</button>}</article>)}
           {!incidents.length && <p className="empty">No incidents reported.</p>}</div>
       </section>
       <footer className="dashboard-footer">TransitOS · API gateway · {loading ? "Refreshing…" : "Connected"}</footer>

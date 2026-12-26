@@ -1,6 +1,6 @@
 import threading
 from contextlib import asynccontextmanager
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from sqlalchemy import select, text
@@ -161,11 +161,15 @@ def schedule_trip(
 @app.get("/trips", response_model=list[TripRead], dependencies=anyone)
 def list_trips(
     route_id: int | None = None,
+    upcoming: bool = False,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: Session = Depends(get_session),
 ):
     query = select(Trip).order_by(Trip.starts_at, Trip.id)
+    if upcoming:
+        # Filter before paging, or old trips fill the first page.
+        query = query.where(Trip.ends_at > datetime.now(UTC))
     if route_id is not None:
         query = query.where(Trip.route_id == route_id)
     return session.scalars(query.limit(limit).offset(offset)).all()

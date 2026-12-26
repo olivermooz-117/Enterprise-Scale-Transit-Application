@@ -6,8 +6,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_MULTIPLE_DATABASES: ${POSTGRES_DB_FLEET:-fleet},${POSTGRES_DB_ROUTE:-route},${POSTGRES_DB_TRACKING:-tracking},${POSTGRES_DB_PASSENGER:-passenger}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./scripts/init-multiple-dbs.sh:/docker-entrypoint-initdb.d/init-multiple-dbs.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -54,7 +56,7 @@ services:
     restart: unless-stopped
     build: ./services/fleet-service
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_FLEET:-fleet}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
     ports:
@@ -67,7 +69,7 @@ services:
     restart: unless-stopped
     build: ./services/route-service
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_ROUTE:-route}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       FLEET_URL: http://fleet-service:8000
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -86,7 +88,7 @@ services:
     restart: unless-stopped
     build: ./services/tracking-service
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_TRACKING:-tracking}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       REDIS_URL: redis://redis:6379/0
@@ -106,7 +108,7 @@ services:
     restart: unless-stopped
     build: ./services/passenger-service
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB_PASSENGER:-passenger}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       FLEET_URL: http://fleet-service:8000
       ROUTE_URL: http://route-service:8000

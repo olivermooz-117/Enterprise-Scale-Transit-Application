@@ -28,6 +28,36 @@ spec:
     requests:
       storage: 10Gi
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: transit
+data:
+  init-multiple-dbs.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    
+    # Extra databases for each service. Runs only on a fresh Postgres data dir.
+    create_db() {
+      local db="$1"
+      echo "Creating database: $db"
+      psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
+    SELECT 'CREATE DATABASE ${db}'
+    WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${db}')\gexec
+    SQL
+    }
+    
+    if [ -n "${POSTGRES_MULTIPLE_DATABASES:-}" ]; then
+      echo "Multiple database creation requested: $POSTGRES_MULTIPLE_DATABASES"
+      IFS=',' read -ra DBS <<< "$POSTGRES_MULTIPLE_DATABASES"
+      for db in "${DBS[@]}"; do
+        db="${db// /}"
+        [ -n "$db" ] && create_db "$db"
+      done
+      echo "Multiple databases created."
+    fi
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -53,14 +83,20 @@ spec:
               valueFrom: { secretKeyRef: { name: transit-secrets, key: POSTGRES_PASSWORD } }
             - name: POSTGRES_DB
               valueFrom: { secretKeyRef: { name: transit-secrets, key: POSTGRES_DB } }
+            - name: POSTGRES_MULTIPLE_DATABASES
+              value: fleet,route,tracking,passenger
           readinessProbe:
             exec: { command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"] }
             initialDelaySeconds: 10
             periodSeconds: 5
-          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d/init-multiple-dbs.sh, subPath: init-multiple-dbs.sh }
       volumes:
         - name: data
           persistentVolumeClaim: { claimName: postgres-data }
+        - name: init
+          configMap: { name: postgres-init, defaultMode: 0555 }
 ---
 apiVersion: v1
 kind: Service
@@ -165,7 +201,7 @@ spec:
           image: your-registry/enterprise-transit-fleet:release
           ports: [{ containerPort: 8000 }]
           env:
-            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL } } }
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL_FLEET } } }
             - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: transit-secrets, key: JWT_SECRET } } }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://jaeger:4318/v1/traces" }
           readinessProbe: { httpGet: { path: /health, port: 8000 }, initialDelaySeconds: 10 }
@@ -201,7 +237,7 @@ spec:
           image: your-registry/enterprise-transit-route:release
           ports: [{ containerPort: 8000 }]
           env:
-            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL } } }
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL_ROUTE } } }
             - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: transit-secrets, key: JWT_SECRET } } }
             - { name: FLEET_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: FLEET_URL } } }
             - { name: KAFKA_BOOTSTRAP_SERVERS, valueFrom: { configMapKeyRef: { name: transit-config, key: KAFKA_BOOTSTRAP_SERVERS } } }
@@ -238,7 +274,7 @@ spec:
           image: your-registry/enterprise-transit-tracking:release
           ports: [{ containerPort: 8000 }]
           env:
-            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL } } }
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL_TRACKING } } }
             - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: transit-secrets, key: JWT_SECRET } } }
             - { name: KAFKA_BOOTSTRAP_SERVERS, valueFrom: { configMapKeyRef: { name: transit-config, key: KAFKA_BOOTSTRAP_SERVERS } } }
             - { name: REDIS_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: REDIS_URL } } }
@@ -277,7 +313,7 @@ spec:
           ports: [{ containerPort: 8000 }]
           env:
             - { name: FLEET_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: FLEET_URL } } }
-            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL } } }
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: transit-secrets, key: DATABASE_URL_PASSENGER } } }
             - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: transit-secrets, key: JWT_SECRET } } }
             - { name: ROUTE_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: ROUTE_URL } } }
             - { name: TRACKING_URL, valueFrom: { configMapKeyRef: { name: transit-config, key: TRACKING_URL } } }

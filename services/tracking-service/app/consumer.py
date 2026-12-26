@@ -121,6 +121,18 @@ def process_position(event: dict, cache: Any, session_factory=SessionLocal) -> d
     }
 
 
+CONSUMER_CONFIG = {
+    "group_id": "tracking-service-v1",
+    "enable_auto_commit": False,
+    "auto_offset_reset": "latest",
+    "consumer_timeout_ms": 1000,
+    # kafka-python refuses to start unless the request timeout is the larger one.
+    "session_timeout_ms": 10000,
+    "request_timeout_ms": 30000,
+    "api_version_auto_timeout_ms": 5000,
+}
+
+
 def _publish_dlq(producer: KafkaProducer, raw: bytes, error: Exception) -> None:
     producer.send(
         DLQ_TOPIC,
@@ -142,12 +154,7 @@ def consume_forever(stop: threading.Event) -> None:
             consumer = KafkaConsumer(
                 POSITION_TOPIC,
                 bootstrap_servers=bootstrap,
-                group_id="tracking-service-v1",
-                enable_auto_commit=False,
-                auto_offset_reset="latest",
-                consumer_timeout_ms=1000,
-                request_timeout_ms=10000,
-                api_version_auto_timeout_ms=5000,
+                **CONSUMER_CONFIG,
             )
             producer = KafkaProducer(
                 bootstrap_servers=bootstrap,

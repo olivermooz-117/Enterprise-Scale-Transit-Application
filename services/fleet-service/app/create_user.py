@@ -3,6 +3,8 @@
 import sys
 from getpass import getpass
 
+from sqlalchemy.exc import IntegrityError
+
 from .db import SessionLocal
 from .models import Role, User
 from .security import hash_password
@@ -22,7 +24,10 @@ def main():
                 password_hash=hash_password(password),
             )
         )
-        session.commit()
+        try:
+            session.commit()
+        except IntegrityError:
+            sys.exit(f"User {sys.argv[1]!r} already exists")
     print("User created")
 
 

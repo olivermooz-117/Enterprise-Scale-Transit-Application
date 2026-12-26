@@ -262,8 +262,8 @@ export default function App() {
                 <button role="tab" aria-selected={authMode === "login"} className={authMode === "login" ? "active" : ""} onClick={() => { setAuthMode("login"); setError(""); }}>Log in</button>
                 <button role="tab" aria-selected={authMode === "signup"} className={authMode === "signup" ? "active" : ""} onClick={() => { setAuthMode("signup"); setError(""); }}>Create account</button>
               </div>
-              <form className="auth-form" onSubmit={authMode === "login" ? login : signup}>
-                <label>Username<input value={username} onChange={e => setUsername(e.target.value)} required minLength={3} maxLength={50} autoComplete="username" placeholder="Your username" /></label>
+              <form className="auth-form" method="post" onSubmit={authMode === "login" ? login : signup}>
+                <label>Username<input value={username} onChange={e => setUsername(e.target.value)} required minLength={3} maxLength={50} pattern={authMode === "signup" ? "[A-Za-z0-9_.\\-]+" : undefined} title="Letters, numbers, dots, hyphens and underscores only, with no spaces" autoComplete="username" placeholder="Your username" /></label>
                 <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} required minLength={authMode === "signup" ? 12 : 1} maxLength={128} autoComplete={authMode === "login" ? "current-password" : "new-password"} placeholder={authMode === "signup" ? "At least 12 characters" : "Your password"} /></label>
                 {authMode === "signup" && <label>Confirm password<input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} required minLength={12} maxLength={128} autoComplete="new-password" placeholder="Enter your password again" /></label>}
                 {authMode === "signup" && <p className="signup-note">New accounts are created with the passenger role. Admin and operator access is managed by your transit administrator.</p>}
